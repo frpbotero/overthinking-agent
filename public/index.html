@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Overthinking Agent</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --muted:#8a93a6; --text:#e8ebf1; --accent:#7cc4ff; --warn:#ffb86b; --ok:#7ee0a1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin-bottom: 20px; font-size: 13px; }
+  section { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .msg { padding: 10px 0; border-top: 1px solid #252a34; }
+  .msg:first-child { border-top: 0; }
+  .when { color: var(--muted); font-size: 12px; }
+  .proj { padding: 12px 0; border-top: 1px solid #252a34; }
+  .proj:first-of-type { border-top: 0; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; margin-left: 6px; }
+  .fresh { background:#1d3b2a; color:var(--ok); } .cooling { background:#3b331d; color:#e6d27a; } .drifting { background:#3b261d; color:var(--warn); }
+  .step { margin: 6px 0; color: var(--accent); }
+  button { background:#2a3040; color:var(--text); border:0; border-radius:8px; padding:6px 12px; cursor:pointer; margin: 4px 6px 0 0; }
+  button.primary { background: var(--accent); color:#0b1220; }
+  input, textarea { width:100%; background:#10131a; color:var(--text); border:1px solid #2a3040; border-radius:8px; padding:8px; margin-top:6px; font: inherit; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  #focus { border: 1px solid var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Overthinking Agent</h1>
+  <div class="sub" id="meta">loading…</div>
+
+  <section id="focus" hidden>
+    <h2>Focus session</h2>
+    <div id="focusText"></div>
+    <textarea id="focusNote" rows="2" placeholder="Where did you leave it? (one line is enough)"></textarea>
+    <button class="primary" id="finish">I did it</button>
+  </section>
+
+  <section>
+    <h2>From your agent</h2>
+    <div id="inbox"></div>
+    <button id="checkin">Run check-in now</button>
+  </section>
+
+  <section>
+    <h2>Projects</h2>
+    <div id="projects"></div>
+    <div class="row">
+      <input id="newProject" placeholder="New project" />
+      <input id="newNote" placeholder="Where it stands (optional)" />
+    </div>
+    <button id="addProject">Add project</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const api = async (path, body) => {
+  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+};
+const when = (iso) => new Date(iso).toLocaleString();
+
+async function render() {
+  const s = await api('/api/state');
+  $('meta').textContent = `Woke ${s.meta.wakeCount} time(s) · last wake ${s.meta.lastWakeAt ? when(s.meta.lastWakeAt) : '-'} · last check-in ${s.meta.lastCheckinAt ? when(s.meta.lastCheckinAt) : 'never'}`;
+
+  const inbox = $('inbox'); inbox.replaceChildren();
+  if (!s.inbox.length) inbox.append(el('div', 'when', 'No messages yet.'));
+  for (const m of s.inbox) {
+    const d = el('div', 'msg');
+    d.append(el('div', 'when', when(m.at)), el('div', null, m.text));
+    if (m.projectId && !s.openSession) {
+      const b = el('button', 'primary', 'Start this step');
+      b.onclick = () => start(m.projectId);
+      d.append(b);
+    }
+    inbox.append(d);
+  }
+
+  const list = $('projects'); list.replaceChildren();
+  for (const p of s.projects) {
+    const d = el('div', 'proj');
+    const title = el('div', null, p.title);
+    title.append(el('span', `tag ${p.drift}`, p.daysSince === 0 ? 'today' : `${p.daysSince}d quiet`));
+    d.append(title);
+    if (p.lastNote) d.append(el('div', 'when', `Last note: ${p.lastNote}`));
+    if (p.nextStep) d.append(el('div', 'step', `Next (${p.nextStep.minutes} min): ${p.nextStep.text}`));
+    d.append(el('div', 'when', `Streak ${p.streakDays}d · returns ${p.returns}`));
+    const plan = el('button', null, 'Suggest a step'); plan.onclick = async () => { plan.disabled = true; await api(`/api/projects/${p.id}/next-step`, {}); render(); };
+    d.append(plan);
+    if (!s.openSession) { const go = el('button', 'primary', 'Start focus'); go.onclick = () => start(p.id); d.append(go); }
+    list.append(d);
+  }
+
+  $('focus').hidden = !s.openSession;
+  if (s.openSession) {
+    const p = s.projects.find((x) => x.id === s.openSession.projectId);
+    $('focusText').textContent = `${p ? p.title : ''}: ${s.openSession.step || 'work on anything small'} (${s.openSession.plannedMinutes} min, started ${when(s.openSession.startedAt)})`;
+  }
+}
+
+async function start(projectId) { await api('/api/sessions/start', { projectId }); render(); }
+$('finish').onclick = async () => {
+  const r = await api('/api/sessions/finish', { note: $('focusNote').value });
+  $('focusNote').value = '';
+  if (r.welcomeBack) alert(`Welcome back to "${r.project.title}". Next time: ${r.next.text}`);
+  render();
+};
+$('checkin').onclick = async () => { await api('/api/checkin', {}); render(); };
+$('addProject').onclick = async () => {
+  const title = $('newProject').value.trim(); if (!title) return;
+  await api('/api/projects', { title, note: $('newNote').value });
+  $('newProject').value = ''; $('newNote').value = ''; render();
+};
+render().catch((e) => { $('meta').textContent = `Error: ${e.message}`; });
+</script>
+</body>
+</html>

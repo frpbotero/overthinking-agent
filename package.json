@@ -1,0 +1,16 @@
+{
+  "name": "overthinking-agent",
+  "version": "0.1.0",
+  "description": "A personal continuity agent that lives on a Fly.io Sprite, notices when you drift away from your own projects, and walks you back with one small, guilt-free next step.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "checkin": "node src/checkin.js",
+    "doctor": "node src/doctor.js",
+    "test": "node --test"
+  }
+}
